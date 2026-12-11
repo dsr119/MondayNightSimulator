@@ -1,4 +1,4 @@
-import {leagueAverage,handicap,profile,rotationPool,weekMean,standings,random,sum} from './engine.js';
+import {leagueAverage,handicapAverage,handicapRule,handicap,profile,rotationPool,weekMean,standings,random,sum} from './engine.js';
 // Lineup planner: simulate one night between two fives and rank every way of
 // pairing them head to head. Position k on one team bowls position k on the other
 // (1 point per game each); team game and series points do not depend on the order.
@@ -29,7 +29,7 @@ export function likelyLineup(state,team){
  for(const id of t.players)if(ids.length<5&&!ids.includes(id)&&usable(state,id))ids.push(id);
  return ids.slice(0,5);
 }
-export function bowlerLine(state,id,week){const avg=leagueAverage(state,id,week);return {id,name:state.bowlers.find(b=>b.id===id)?.name||id,average:avg,handicap:handicap(avg,state.rules)};}
+export function bowlerLine(state,id,week){const avg=leagueAverage(state,id,week);return {id,name:state.bowlers.find(b=>b.id===id)?.name||id,average:avg,handicap:handicap(handicapAverage(state,id,week,state.rules,avg),state.rules)};}
 export const teamAverage=(state,ids,week)=>sum(ids.map(id=>leagueAverage(state,id,week)));
 // Rule 7: the team with the higher team average enters its lineup first.
 export function entersFirst(state,mine,theirs,week){const a=teamAverage(state,mine,week),b=teamAverage(state,theirs,week);return a===b?'tie':a>b?'mine':'theirs';}
@@ -42,14 +42,14 @@ export function planLineup(state,mine,theirs,week,{nights=10000,seed=20261005,on
  if(!Number.isInteger(nights)||nights<100||nights>100000)fail('Choose 100–100,000 nights.');
  const rng=random(seed),normal=()=>Math.sqrt(-2*Math.log(Math.max(1e-12,rng())))*Math.cos(2*Math.PI*rng());
  const lines=all.map(id=>bowlerLine(state,id,week)),models=all.map(id=>{const p=profile(state,state.bowlers.find(b=>b.id===id));return {mu:weekMean(state,p,id,week),noise:Math.sqrt(Math.max(1,p.sd*p.sd-89))};});
- const perms=permutations(5),P=perms.length;
+ const perms=permutations(5),P=perms.length,cap=handicapRule(state.rules).gameCap;
  const pairPts=Array.from({length:5},()=>new Float64Array(5)),pairGames=Array.from({length:5},()=>new Float64Array(5));
  const base=perms.findIndex(o=>o.every((i,k)=>i===k)),dsum=new Float64Array(P),dsq=new Float64Array(P),pts=new Float64Array(P);
  const tot=new Float64Array(P),win=new Float64Array(P),tie=new Float64Array(P),sq=new Float64Array(P);let teamTotal=0;
  const sc=Array.from({length:10},()=>[0,0,0]),night=Array.from({length:5},()=>new Float64Array(5));
  for(let n=0;n<nights;n++){
   const shared=normal()*5;
-  for(let i=0;i<10;i++){const m=models[i],day=normal()*8;for(let g=0;g<3;g++)sc[i][g]=Math.max(0,Math.min(300,Math.round(m.mu+shared+day+normal()*m.noise)))+lines[i].handicap;}
+  for(let i=0;i<10;i++){const m=models[i],day=normal()*8;for(let g=0;g<3;g++){const raw=Math.max(0,Math.min(300,Math.round(m.mu+shared+day+normal()*m.noise))),t=raw+lines[i].handicap;sc[i][g]=cap!=null?Math.max(raw,Math.min(t,cap)):t;}}
   let team=0,sa=0,sb=0;
   for(let g=0;g<3;g++){let a=0,b=0;for(let i=0;i<5;i++){a+=sc[i][g];b+=sc[i+5][g];}sa+=a;sb+=b;team+=a>b?4:a===b?2:0;}
   team+=sa>sb?3:sa===sb?1.5:0;teamTotal+=team;

@@ -1,7 +1,7 @@
 // Actual-season statistics and All-Play for the Monday handicap league.
 // Reads recorded results only: never simulations, history (except the explicit
 // historical-season view) or the projection model.
-import {sum,mean,scoreMatch,standings} from './engine.js';
+import {sum,mean,scoreMatch,standings,hg} from './engine.js';
 
 export const STATS_VERSION='monday-stats-1.0.0';
 export const GAME_MILESTONES=[200,225,250,275,300];
@@ -104,9 +104,9 @@ export function individualPoints(m){
  const out=new Map(),rows=n=>m.players.filter(p=>p.team===n).sort((a,b)=>a.slot-b.slot),a=rows(m.teamA),b=m.teamB?rows(m.teamB):[];
  for(const p of [...a,...b])out.set(p.team+'|'+p.slot,0);
  for(let g=0;g<3;g++)for(let i=0;i<a.length;i++){
-  const x=a[i],y=b[i],xa=x.scores[g]+x.handicap;
+  const x=a[i],y=b[i],xa=hg(x,g);
   if(!m.teamB){if(x.types[g]==='actual'&&x.scores[g]>=x.average-10)out.set(x.team+'|'+x.slot,out.get(x.team+'|'+x.slot)+1);continue;}
-  const ya=y.scores[g]+y.handicap,xb=x.types[g]!=='actual',yb=y.types[g]!=='actual',kx=x.team+'|'+x.slot,ky=y.team+'|'+y.slot;
+  const ya=hg(y,g),xb=x.types[g]!=='actual',yb=y.types[g]!=='actual',kx=x.team+'|'+x.slot,ky=y.team+'|'+y.slot;
   if(xb&&yb)continue;
   if(xb){if(ya>xa)out.set(ky,out.get(ky)+1);}else if(yb){if(xa>ya)out.set(kx,out.get(kx)+1);}
   else if(xa===ya){out.set(kx,out.get(kx)+.5);out.set(ky,out.get(ky)+.5);}else if(xa>ya)out.set(kx,out.get(kx)+1);else out.set(ky,out.get(ky)+1);
@@ -119,11 +119,11 @@ export function replayLineups(a,b){
  const pts=[0,0],games=[];
  for(let g=0;g<3;g++){
   for(let i=0;i<5;i++){
-   const x=a[i],y=b[i],xa=x.scores[g]+x.handicap,ya=y.scores[g]+y.handicap,xb=x.types[g]!=='actual',yb=y.types[g]!=='actual';
+   const x=a[i],y=b[i],xa=hg(x,g),ya=hg(y,g),xb=x.types[g]!=='actual',yb=y.types[g]!=='actual';
    if(xb&&yb)continue;
    if(xb){if(ya>xa)pts[1]++;}else if(yb){if(xa>ya)pts[0]++;}else if(xa===ya){pts[0]+=.5;pts[1]+=.5;}else pts[xa>ya?0:1]++;
   }
-  const ta=sum(a.map(p=>p.scores[g]+p.handicap)),tb=sum(b.map(p=>p.scores[g]+p.handicap));
+  const ta=sum(a.map(p=>hg(p,g))),tb=sum(b.map(p=>hg(p,g)));
   if(ta===tb){pts[0]+=2;pts[1]+=2;}else pts[ta>tb?0:1]+=4;
   games.push([ta,tb]);
  }

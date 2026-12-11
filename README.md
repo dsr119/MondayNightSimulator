@@ -103,3 +103,7 @@ dist/custom.html, linked from the sidebar, uses the league saved in the browser.
 ## Handicap rules (what-if)
 
 Setup > Handicap rules sets the percentage, base average and an optional maximum (rounding and negative handicaps stay under Forecast assumptions). Applying a rule rescores every recorded week from each bowler's average that night (`applyHandicapRules` in dist/engine.js); standings, stats, All-Play, the lineup planner, Build a team and future simulated weeks all follow it, and a banner shows on every page. Each score row keeps `officialHandicap`, so the official 85% of 240 rule restores the league's handicaps exactly. Score templates and blank import fields still use the official rule; imported weeks are then rescored.
+
+### LaneTalk LHCP option
+
+Setup > Handicap rules > "Use LaneTalk LHCP" follows https://lanetalk.com/lhcp/: handicap = (220 − LHCP average) × 70%, between 0 and 50, and a game plus handicap may not exceed 250 (a scratch game above 250 keeps its scratch score). The LHCP average uses this season's games before the week plus imported history from the prior 12 months, drops the top and bottom 5% (at least one each) and counts any of the last 9 games above the trimmed average twice; LaneTalk does not publish those two numbers, so they are settings. Below 20 games the league average is used. LaneTalk's "activates when your max score drops below 250" line is not modelled.
