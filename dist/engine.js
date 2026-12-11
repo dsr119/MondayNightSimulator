@@ -1,5 +1,10 @@
 
-export const VERSION='monday-0.3.0';
+export const VERSION='monday-0.4.0';
+// Recent form (from the Thursday model 0.5.0): a bowler's last three league weeks,
+// with at least six actual games, pull projections 20% toward that form for the
+// next 8 weeks and 5% after. Not yet backtested on Monday data.
+export const FORM_WEEKS=3,FORM_MIN_GAMES=6,FORM_NEAR_SHARE=.2,FORM_NEAR_WEEKS=8,FORM_FAR_SHARE=.05;
+export const formShare=weeksAhead=>weeksAhead<=FORM_NEAR_WEEKS?FORM_NEAR_SHARE:FORM_FAR_SHARE;
 export const sum=a=>a.reduce((s,x)=>s+x,0);
 export const mean=a=>a.length?sum(a)/a.length:0;
 export const POSITION_WEEKS=[10,13,16,26,29,32];
@@ -98,12 +103,17 @@ export function validateWorkspace(state){
 }
 export function random(seed){let a=seed>>>0;return()=>{a+=0x6D2B79F5;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296;};}
 export function profile(state,b){
- if(b.vacancy||!Number.isFinite(b.entering))return {mean:null,sd:null,priorGames:(b.history||[]).reduce((n,h)=>n+(h.scores||[]).length,0),currentGames:actualGames(state,b.id).length};
+ if(b.vacancy||!Number.isFinite(b.entering))return {mean:null,sd:null,meanSd:0,form:null,formGames:0,priorGames:(b.history||[]).reduce((n,h)=>n+(h.scores||[]).length,0),currentGames:actualGames(state,b.id).length};
  const prior=(b.history||[]).flatMap(h=>h.scores||[]).filter(Number.isFinite),recent=actualGames(state,b.id),anchor=b.entering;
  const priorMean=prior.length?(sum(prior)+anchor*12)/(prior.length+12):anchor;
  const mu=(sum(recent)+priorMean*30)/(recent.length+30),all=[...prior,...recent],avg=mean(all);
  const variance=(sum(all.map(x=>(x-avg)**2))+24*900)/(Math.max(0,all.length-1)+24);
- return {mean:mu,sd:Math.max(15,Math.sqrt(variance)),priorGames:prior.length,currentGames:recent.length};
+ const sd=Math.max(15,Math.sqrt(variance));
+ // Uncertainty in the bowler's true average: 8-pin prior spread narrowed by games, with a 3-pin floor.
+ const meanSd=Math.sqrt(1/(1/64+all.length/(sd*sd))+9);
+ const last=Math.max(0,...state.results.map(r=>r.week)),formScores=state.results.filter(r=>r.week>last-FORM_WEEKS).flatMap(r=>r.matches.flatMap(m=>m.players.filter(p=>p.bowlerId===b.id).flatMap(p=>p.scores.filter((g,i)=>p.types[i]==='actual'))));
+ const form=formScores.length>=FORM_MIN_GAMES?mean(formScores):null;
+ return {mean:mu,sd,meanSd,form,formGames:formScores.length,priorGames:prior.length,currentGames:recent.length};
 }
 // A bowler's expected game in week w: the skill model plus any phased-in adjustment.
 export function weekMean(state,p,id,w){
@@ -143,16 +153,19 @@ export function simulate(state,iterations=1000,seed=202627,onProgress=()=>{},opt
  const nums=state.teams.map(t=>t.number),teamMap=Object.fromEntries(state.teams.map(t=>[t.number,t]));
  const profiles=options.profiles||Object.fromEntries(state.bowlers.map(b=>[b.id,profile(state,b)]));
  const rotating=state.rules.lineupModel!=='fixed',pools=options.pools||Object.fromEntries(state.teams.map(t=>[t.number,rotationPool(state,t)])),alwaysRotate=new Set(options.rotating||[]);
- const agg=Object.fromEntries(nums.map(n=>[n,{number:n,points:0,halfPoints:[0,0],halves:[0,0],playoffs:0,champion:0}]));
+ const agg=Object.fromEntries(nums.map(n=>[n,{number:n,points:0,rank:0,halfPoints:[0,0],halves:[0,0],playoffs:0,semis:0,finals:0,champion:0,seeds:Array(8).fill(0)}]));
+ const completed=state.results.length,useModel=!options.profiles;
  const weekly=Array.from({length:32},(_,i)=>({week:i+1,teams:Object.fromEntries(nums.map(n=>[n,{number:n,points:0,win:0,tie:0,opponents:{}}]))}));
  for(let run=0;run<iterations;run++){
+  // Each run draws every bowler's true average once around the model average.
+  const offsets=useModel?Object.fromEntries(Object.entries(profiles).map(([id,p])=>[id,p.mean==null?0:normal()*(p.meanSd||0)])):{};
   const simulated=structuredClone(state);simulated.runs=[];simulated.teams=assignSimulationDivisions(state,rng);
   const winners=[];
   const lineup=(team,used)=>{if(!(rotating||alwaysRotate.has(team))||pools[team].length<5)return teamMap[team].players;const ids=drawLineup(pools[team],rng,used);if(ids.length<5)return teamMap[team].players;ids.forEach(id=>used.add(id));return ids;};
   const makeMatch=(a,b,w,used=new Set())=>{
    const shared=normal()*5,players=[];
    for(const team of [a,b].filter(Boolean))lineup(team,used).forEach((id,slot)=>{
-    const p=profiles[id],mu=weekMean(state,p,id,w),night=normal()*8;
+    const p=profiles[id],mu=Math.max(0,Math.min(300,weekMean(state,p,id,w)+(offsets[id]||0)+(useModel&&p.form!=null?formShare(w-completed)*(p.form-p.mean):0))),night=normal()*8;
     const average=leagueAverage(simulated,id,w),h=handicap(average,state.rules);
     players.push({bowlerId:id,team,slot:slot+1,average,handicap:h,types:['actual','actual','actual'],scores:Array.from({length:3},()=>Math.max(0,Math.min(300,Math.round(mu+shared+night+normal()*Math.sqrt(Math.max(1,p.sd*p.sd-89))))))});
    });return {teamA:a,teamB:b,players};
@@ -200,13 +213,14 @@ export function simulate(state,iterations=1000,seed=202627,onProgress=()=>{},opt
    }
   }
   const rows=standings(simulated);
-  rows.forEach(r=>agg[r.number].points+=r.points);
+  rows.forEach((r,i)=>{agg[r.number].points+=r.points;agg[r.number].rank+=i+1;});
   const seeds=playoffSeeds(rows,winners,rankTies);
-  seeds.forEach(n=>agg[n].playoffs++);
+  seeds.forEach((n,i)=>{agg[n].playoffs++;agg[n].seeds[i]++;});
   const q1=duel(seeds[0],seeds[7],33),q2=duel(seeds[1],seeds[6],33),q3=duel(seeds[2],seeds[5],33),q4=duel(seeds[3],seeds[4],33);
-  const s1=duel(q1,q4,34),s2=duel(q3,q2,34);agg[duel(s1,s2,35)].champion++;
+  [q1,q2,q3,q4].forEach(n=>agg[n].semis++);
+  const s1=duel(q1,q4,34),s2=duel(q3,q2,34);agg[s1].finals++;agg[s2].finals++;agg[duel(s1,s2,35)].champion++;
   if(run%25===0)onProgress(run/iterations);
  }
- return {version:VERSION,divisionMode:randomDivisionsPending(state)?'random':'official',divisionCount:divisionCount(state),createdAt:new Date().toISOString(),iterations,seed,completedWeeks:state.results.length,inputKey:inputKey(state),teams:Object.values(agg).map(t=>({...t,points:t.points/iterations,halfPoints:t.halfPoints.map(n=>n/iterations),halves:t.halves.map(n=>n/iterations),playoffs:t.playoffs/iterations,champion:t.champion/iterations})),weekly:weekly.map(w=>({week:w.week,actual:state.results.some(r=>r.week===w.week),teams:Object.values(w.teams).map(t=>({...t,points:t.points/iterations,win:t.win/iterations,tie:t.tie/iterations,opponents:Object.values(t.opponents).map(o=>({...o,probability:o.count/iterations,points:o.points/o.count,win:o.win/o.count,tie:o.tie/o.count}))}))}))};
+ return {id:globalThis.crypto?.randomUUID?.()||String(Date.now()),version:VERSION,divisionMode:randomDivisionsPending(state)?'random':'official',divisionCount:divisionCount(state),createdAt:new Date().toISOString(),iterations,seed,completedWeeks:state.results.length,inputKey:inputKey(state),teams:Object.values(agg).map(t=>({...t,points:t.points/iterations,rank:t.rank/iterations,semis:t.semis/iterations,finals:t.finals/iterations,seeds:t.seeds.map(n=>n/iterations),halfPoints:t.halfPoints.map(n=>n/iterations),halves:t.halves.map(n=>n/iterations),playoffs:t.playoffs/iterations,champion:t.champion/iterations})),weekly:weekly.map(w=>({week:w.week,actual:state.results.some(r=>r.week===w.week),teams:Object.values(w.teams).map(t=>({...t,points:t.points/iterations,win:t.win/iterations,tie:t.tie/iterations,opponents:Object.values(t.opponents).map(o=>({...o,probability:o.count/iterations,points:o.points/o.count,win:o.win/o.count,tie:o.tie/o.count}))}))}))};
 }
-export function inputKey(state){return JSON.stringify({teams:state.teams,bowlers:state.bowlers,schedule:state.schedule,results:state.results,adjustments:state.adjustments,rules:state.rules,halfWinners:state.halfWinners});}
+export function inputKey(state){return JSON.stringify({teams:state.teams.map(({name,...t})=>t),bowlers:state.bowlers,schedule:state.schedule,results:state.results,adjustments:state.adjustments,rules:state.rules,halfWinners:state.halfWinners});}

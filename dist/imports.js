@@ -85,13 +85,42 @@ export function importHistory(state,text){
  for(const r of rows){const b=next.bowlers.find(b=>b.id===r.bowler_id);if(!b)throw Error('Unknown bowler ID '+r.bowler_id);if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date))throw Error('Use YYYY-MM-DD history dates.');const key=b.id+'|'+r.date;if(seen.has(key))throw Error('Duplicate historical session '+key);seen.add(key);b.history.push({date:r.date,scores:[1,2,3].map(g=>integer(r['game'+g],'history score'))});}
  return next;
 }
+export const SCORES_WITH_NAMES='week,team,opponent,slot,bowler_id,bowler,game1,game2,game3,type1,type2,type3,average,handicap\n';
 export function scoresTemplate(state,week){
  const s=state.schedule.find(s=>s.week===week);if(!s||s.kind==='position')return TEMPLATES.scores;
  const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
- return TEMPLATES.scores+s.pairs.flatMap(([a,b])=>[a,b].filter(Boolean).flatMap(team=>state.teams.find(t=>t.number===team).players.map((id,i)=>{
+ return SCORES_WITH_NAMES+s.pairs.flatMap(([a,b])=>[a,b].filter(Boolean).flatMap(team=>state.teams.find(t=>t.number===team).players.map((id,i)=>{
   const bowler=state.bowlers.find(b=>b.id===id),type=bowler?.vacancy?'vacancy':'actual';
   let avg='';if(type==='vacancy')avg=150;else try{avg=leagueAverage(state,id,week);}catch{}
   const h=avg===''?'':handicap(avg,state.rules);
-  return [week,team,team===a?b:a,i+1,id,'','','',type,type,type,avg,h].map(quote).join(',');
+  return [week,team,team===a?b:a,i+1,id,bowler?.name||'','','','',type,type,type,avg,h].map(quote).join(',');
  }))).join('\n')+'\n';
+}
+// Unknown bowler IDs in a weekly scores CSV: list them so the page can match each
+// one to an existing bowler or add it as a floating substitute before importing.
+export function unknownScoreIds(state,text){
+ const out=new Map();
+ for(const r of parseCSV(text)){
+  const types=[1,2,3].map(g=>r['type'+g]||'actual');if(types.every(t=>t==='vacancy'))continue;
+  const b=state.bowlers.find(b=>b.id===r.bowler_id);if(b&&!b.vacancy)continue;
+  if(!out.has(r.bowler_id))out.set(r.bowler_id,{id:r.bowler_id,name:r.bowler||r.name||r.bowler_id,team:Number(r.team)||0,average:r.average===''||r.average==null?null:Number(r.average)});
+ }
+ return [...out.values()];
+}
+// resolutions: {csvId: 'new' | existingBowlerId}. New subs use the row's official average as entering average.
+export function resolveScoreIds(state,text,resolutions){
+ const unknown=unknownScoreIds(state,text),next=structuredClone(state),map=new Map();
+ for(const u of unknown){
+  const choice=resolutions[u.id];
+  if(!choice)throw Error('Choose how to handle '+u.name+'.');
+  if(choice==='new'){
+   if(!u.id||next.bowlers.some(b=>b.id===u.id))throw Error('Substitute ID '+u.id+' is already used.');
+   if(!Number.isFinite(u.average)||u.average<0||u.average>300)throw Error('Add the official average for new substitute '+u.name+' (it sets their entering average and handicap).');
+   next.bowlers.push({id:u.id,name:u.name,team:0,entering:Math.floor(u.average),history:[]});map.set(u.id,u.id);
+  }else{if(!next.bowlers.some(b=>b.id===choice))throw Error('Unknown bowler '+choice);map.set(u.id,choice);}
+ }
+ const header=Object.keys(parseCSV(text)[0]||{});
+ const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"';
+ const body=parseCSV(text).map(r=>header.map(h=>quote(h==='bowler_id'&&map.has(r[h])?map.get(r[h]):r[h])).join(','));
+ return {state:next,text:header.join(',')+'\n'+body.join('\n')+'\n',added:[...map].filter(([a,b])=>a===b).length};
 }

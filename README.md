@@ -61,6 +61,7 @@ Entering averages are supplied by the administrator after applying Rule 6; the p
 - Rotating rosters (default): each simulated night draws five distinct bowlers per team, weighted by actual games bowled for that team this season plus one night of weight for the saved lineup. Subs who have bowled for a team join its pool. No projected absences or blinds. Setup can switch to a fixed saved five.
 - A bowler's simulated average updates after nine games; weekly handicap uses the floor of cumulative average. Handicap rounding is configurable.
 - Model mean blends prior history / entering average and actual current scores, with a 30-game prior weight. Variance is regularized toward 30 pins; shared lane/night variation is included.
+- Model monday-0.4.0 adds two Thursday-model (0.5.0) features: each simulated season draws every bowler's true average once (8-pin prior spread narrowed by games, 3-pin floor), and recent form (last 3 weeks, 6+ actual games) pulls projections 20% toward that average for 8 weeks and 5% after. These settings were fitted on the Thursday league and have not been backtested on Monday data.
 - Two halves of 16 weeks; position rounds in Weeks 10,13,16,26,29,32.
 - Before official divisions arrive in Week 3, wholly unassigned rosters use a fresh seeded, balanced division draw per simulated season (20 teams: three divisions of 7, 7, and 6). That draw stays fixed for both halves and governs position rounds and qualification. No random assignments are saved to the roster. Projections are labeled provisional. Enter all official divisions in Teams & bowlers and rerun; partial assignments block forecasts. Other missing inputs still block forecasts.
 - Division half winners qualify; remaining slots are filled by the highest full-season points among teams not already qualified, as confirmed by the user. Division winners seed ahead of wildcards.
@@ -70,7 +71,7 @@ Entering averages are supplied by the administrator after applying Rule 6; the p
 - A tied playoff match proceeds to a nine-point roll-off. Repeated ties are resolved by another roll-off; on a one-game points tie the model uses handicap team pins (Rule 9 behavior). This extension to playoff ties is provisional.
 - Playoff handicap averages remain based on regular-season actual/simulated games, not projected earlier playoff rounds.
 - Eligibility warnings cover minimum actual lineup counts and position-round game requirements. Certification and former-team playoff eligibility require officer review; the program is not an eligibility authority.
-- All-Play compares handicap three-game series, not hypothetical 30-point lineup matchups.
+- All-Play replays every team's actual lineup against every other team's actual lineup under the 30-point rules (position by position, with that night's handicaps). Blind-versus-blind positions award nobody.
 - No backtesting or calibrated predictive-accuracy claim. No synthetic scores are stored as actual data.
 - Browser visual/accessibility inspection and live Supabase verification remain to be completed.
 
@@ -87,3 +88,14 @@ The supplied Bowler List (8).xlsx contains 94 rows, 93 positive EnteringAvg valu
 ## Build a team (what-if)
 
 dist/custom.html, linked from the sidebar, uses the league saved in the browser. Pick five bowlers (same five every week) or six (rotating evenly), name the team and choose its division. The team takes the schedule's bye slot. Every team losing a bowler gets a generated replacement averaging halfway between the departed bowler and the rest of that team (weighted by nights bowled), plus or minus up to 5 pins; the replacement takes over the departed bowler's lineup slot and share of nights. A picked sub is replaced on the team they bowled for most. The page replays all 32 weeks from Week 1 (actual results are not kept, because the new team did not bowl them) with bowler models taken from the real season so far, and can replay the unchanged league the same way for comparison. Nothing is saved to the league.
+
+## Features added from the Thursday app (model monday-0.4.0)
+
+- Projections: summary cards, every saved run with View, stale-run notice, simulation-noise note, average finish, and a playoff path with each team's most likely seed and odds to reach the semifinal, final and title.
+- Team weekly odds: actual Won/Lost/Tied rows, expandable position-round opponents, an odds-over-time chart of the last 12 runs, and the team's All-Play.
+- Bowler stats (dist/analytics.js, dist/stats-ui.js): Overview, Leaders, Consistency, Milestones and Trends tabs, Best Bowler Rating, A/B/C categories (entering-average thirds of rostered bowlers, editable on each stats card, stored in state.categories so they never invalidate forecasts), team and match high-series counts, scratch series milestones 550/600/650/700, past-season history view, bowler card with weekly chart and score distribution. Male/female leaders are kept.
+- Last X weeks (dist/window-stats.js, dist/window-ui.js): any stretch of weeks, Monday 30-point scoring, individual points won per bowler.
+- All-Play: 30-point replay with expected points, schedule luck, standing difference and schedule strength, plus a weekly view.
+- Player ratings: model average, spread, recent form, Week 32 average and the skill-adjustment dialog.
+- Schedule & results page, team renaming, undo latest week, unknown bowler IDs in weekly CSVs (match or add as substitute), per-bowler history files (.xlsx or CSV) with preview, and an import activity log.
+- Debug report: All-Play and stats self-checks, model profiles and the selected run. CI also runs scripts/validate.mjs.
