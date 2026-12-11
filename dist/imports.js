@@ -1,5 +1,5 @@
 
-import {initialState,validateWorkspace,leagueAverage,handicap,POSITION_WEEKS} from './engine.js';
+import {initialState,validateWorkspace,leagueAverage,handicap,POSITION_WEEKS,OFFICIAL_HANDICAP,applyHandicapRules} from './engine.js';
 export function parseCSV(text){
  const rows=[];let row=[],cell='',quoted=false;
  text=text.replace(/^\uFEFF/,'');
@@ -71,14 +71,14 @@ export function importScores(state,text,{replace=false,officerConfirmed=false}={
   const vacancy=types.every(t=>t==='vacancy'),bowler=state.bowlers.find(b=>b.id===r.bowler_id);
   if(!vacancy&&(!bowler||bowler.vacancy))throw Error('Unknown bowler ID '+r.bowler_id+'. Add substitutes to the roster before importing.');
   const average=r.average!==''&&r.average!=null?num(r.average,'official average'):vacancy?150:leagueAverage(next,bowler.id,week);
-  const h=r.handicap!==''&&r.handicap!=null?integer(r.handicap,'official handicap',-100,240):handicap(average,state.rules);
+  const h=r.handicap!==''&&r.handicap!=null?integer(r.handicap,'official handicap',-100,240):handicap(average,{...state.rules,...OFFICIAL_HANDICAP});
   const scores=types.map((type,i)=>type==='vacancy'?150:type==='blind'?Math.max(0,Math.floor(average)-10):integer(r['game'+(i+1)],'game score'));
   match.players.push({team,slot,bowlerId:vacancy?'vacancy-'+team+'-'+slot:bowler.id,average,handicap:h,scores,types});
  }
  const scheduled=state.schedule.find(s=>s.week===week);
  if(scheduled?.kind==='regular'){const expected=scheduled.pairs.map(([a,b])=>(b?[a,b].sort((a,b)=>a-b):[a,0]).join(':')).sort();if(JSON.stringify(expected)!==JSON.stringify([...matches.keys()].sort()))throw Error('Results do not match the scheduled opponents.');}
  next.results.push({week,actual:true,correction:exists,officerConfirmed:exists&&officerConfirmed,matches:[...matches.values()]});next.results.sort((a,b)=>a.week-b.week);
- validateWorkspace(next);return next;
+ applyHandicapRules(next);validateWorkspace(next);return next;
 }
 export function importHistory(state,text){
  const rows=parseCSV(text),next=structuredClone(state),seen=new Set(next.bowlers.flatMap(b=>(b.history||[]).map(h=>b.id+'|'+h.date)));
@@ -92,7 +92,7 @@ export function scoresTemplate(state,week){
  return SCORES_WITH_NAMES+s.pairs.flatMap(([a,b])=>[a,b].filter(Boolean).flatMap(team=>state.teams.find(t=>t.number===team).players.map((id,i)=>{
   const bowler=state.bowlers.find(b=>b.id===id),type=bowler?.vacancy?'vacancy':'actual';
   let avg='';if(type==='vacancy')avg=150;else try{avg=leagueAverage(state,id,week);}catch{}
-  const h=avg===''?'':handicap(avg,state.rules);
+  const h=avg===''?'':handicap(avg,{...state.rules,...OFFICIAL_HANDICAP});
   return [week,team,team===a?b:a,i+1,id,bowler?.name||'','','','',type,type,type,avg,h].map(quote).join(',');
  }))).join('\n')+'\n';
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {initialState,scoreMatch,handicap,simulate,profile,sum} from '../dist/engine.js';
-import {calculateStats,calculateAllPlay,analyticsChecks,assignEnteringCategories,replayLineups,individualPoints,seasonOf,historySeasons} from '../dist/analytics.js';
+import {initialState,scoreMatch,handicap,simulate,profile,sum,applyHandicapRules,isOfficialHandicap,standings,validateWorkspace,LANETALK_HANDICAP,OFFICIAL_HANDICAP,lanetalkAverage,hg} from '../dist/engine.js';
+import {calculateStats,calculateAllPlay,analyticsChecks,replayLineups,individualPoints,seasonOf,historySeasons} from '../dist/analytics.js';
 import {calculateWindow,windowRange} from '../dist/window-stats.js';
 import {unknownScoreIds,resolveScoreIds,importScores} from '../dist/imports.js';
 import {historyPreview,mergeHistory,findBowler} from '../dist/history-import.js';
@@ -44,11 +44,28 @@ test('Stats count actual games only, credit the sub, and rate bowlers 0–100',(
  assert.ok(st.bowlers.filter(b=>b.games).every(b=>b.teamSeriesLeads!=null));
  assert.equal(sum(st.bowlers.map(b=>b.teamSeriesLeads))>=12,true);
 });
-test('Categories split rostered bowlers into thirds and skip subs',()=>{
- const s=league();assert.equal(assignEnteringCategories(s),true);
- assert.deepEqual(s.categoryAssignment.counts,[14,13,13]);assert.equal(s.categories.sub,undefined);
- assert.equal(s.categories['8-5'],'A');assert.equal(s.categories['1-1'],'C');
- assert.equal(assignEnteringCategories(s),false,'unchanged roster keeps manual edits');
+test('Head-to-head stats: individual and team points add up to the match',()=>{
+ const s=league(),st=calculateStats(s,{minimum:1});
+ for(const r of s.results)for(const m of r.matches)for(const n of [m.teamA,m.teamB]){
+  const ids=m.players.filter(p=>p.team===n).map(p=>p.bowlerId),wk=b=>b.sessions.find(x=>x.week===r.week);
+  const ind=sum(ids.map(id=>wk(st.bowlers.find(b=>b.id===id))?.individualPoints??0)),team=wk(st.bowlers.find(b=>b.id===ids[1])).teamPoints;
+  assert.equal(ind+team,scoreMatch(m).points[n===m.teamA?0:1]);
+ }
+ const b=st.bowlers.find(b=>b.id==='1-1');assert.equal(b.individualPct,b.individualPoints/b.games);assert.equal(b.role,'Regular');
+ assert.equal(st.bowlers.find(b=>b.id==='sub').role,'Substitute');
+ assert.ok(calculateStats(s,{minimum:1,who:'subs'}).qualified.every(b=>b.role==='Substitute'));
+});
+test('Handicap rules rescore every recorded week and restore the official handicaps',()=>{
+ const s=league();for(const r of s.results)for(const m of r.matches)for(const p of m.players)p.handicap+=1; // official sheets differ from the formula
+ const official=JSON.stringify(s.results),before=standings(s).map(t=>t.points);
+ assert.equal(handicap(200,{handicapPercent:100,handicapBase:230}),30);assert.equal(handicap(100,{handicapMax:60}),60);assert.equal(handicap(250,{}),0);
+ s.rules={...s.rules,handicapPercent:100,handicapBase:230};assert.equal(isOfficialHandicap(s.rules),false);
+ applyHandicapRules(s);validateWorkspace(s);
+ for(const r of s.results)for(const m of r.matches)for(const p of m.players)assert.equal(p.handicap,handicap(p.average,s.rules));
+ assert.notDeepEqual(standings(s).map(t=>t.points),before);
+ s.rules={...s.rules,handicapPercent:85,handicapBase:240};applyHandicapRules(s);
+ for(const r of s.results)for(const m of r.matches)for(const p of m.players){assert.equal(p.handicap,p.officialHandicap);delete p.officialHandicap;}
+ assert.equal(JSON.stringify(s.results),official);
 });
 test('History seasons come from dates',()=>{
  assert.equal(seasonOf('2025-10-06'),'2025-2026');assert.equal(seasonOf('2026-03-02'),'2025-2026');assert.equal(seasonOf('2026-09-14'),'2026-2027');
@@ -82,4 +99,19 @@ test('Forecast reports playoff path, seeds and average finish; model adds form a
  for(let i=0;i<8;i++)assert.ok(Math.abs(sum(r.teams.map(t=>t.seeds[i]))-1)<1e-9);
  assert.ok(Math.abs(sum(r.teams.map(t=>t.rank))-36)<1e-9);assert.ok(r.id);
  assert.deepEqual(simulate(s,40,9).teams,r.teams,'same seed, same answer');
+});
+
+test('LaneTalk LHCP: 70% of 220, 0–50, game capped at 250, trimmed average after 20 games',()=>{
+ const R={...LANETALK_HANDICAP,rounding:'floor'};
+ assert.equal(handicap(150,R),49);assert.equal(handicap(100,R),50);assert.equal(handicap(230,R),0);assert.equal(handicap(200,R),14);
+ assert.equal(hg({scores:[240,260,200],handicap:20,cap:250},0),250);assert.equal(hg({scores:[240,260,200],handicap:20,cap:250},1),260);assert.equal(hg({scores:[240,260,200],handicap:20,cap:250},2),220);
+ const s=league(7);
+ assert.equal(lanetalkAverage(s,'1-1',7,R),null,'18 games is below 20');
+ const games=[];for(const r of s.results.filter(r=>r.week<8))for(const m of r.matches)for(const p of m.players)if(p.bowlerId==='1-1')games.push(...p.scores);
+ const sorted=games.slice().sort((a,b)=>a-b),kept=sorted.slice(1,-1),t=kept.reduce((a,b)=>a+b,0)/kept.length,bonus=games.slice(-9).filter(g=>g>t&&g>=sorted[1]&&g<=sorted.at(-2));
+ assert.equal(lanetalkAverage(s,'1-1',8,R),Math.floor([...kept,...bonus].reduce((a,b)=>a+b,0)/(kept.length+bonus.length)));
+ s.rules={...s.rules,...LANETALK_HANDICAP};applyHandicapRules(s);validateWorkspace(s);
+ for(const r of s.results)for(const m of r.matches){for(const p of m.players){assert.equal(p.cap,250);assert.ok(p.handicap>=0&&p.handicap<=50);}const side=n=>m.players.filter(p=>p.team===n).sort((a,b)=>a.slot-b.slot);assert.deepEqual(replayLineups(side(m.teamA),side(m.teamB)).points,scoreMatch(m).points);}
+ const r=simulate(s,5,3);assert.equal(r.teams.length,8);
+ s.rules={...s.rules,...OFFICIAL_HANDICAP};applyHandicapRules(s);assert.ok(s.results.every(r=>r.matches.every(m=>m.players.every(p=>p.cap===undefined&&p.handicap===p.officialHandicap))));
 });

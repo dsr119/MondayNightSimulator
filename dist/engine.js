@@ -12,7 +12,55 @@ export function initialState(){return {schemaVersion:1,league:'Carbondale Commer
 const fail=m=>{throw Error(m);};
 export function actualGames(state,id,before=33){return state.results.filter(r=>r.week<before&&r.actual!==false).sort((a,b)=>a.week-b.week).flatMap(r=>r.matches.flatMap(m=>m.players.filter(p=>p.bowlerId===id).flatMap(p=>p.scores.filter((g,i)=>p.types[i]==='actual'))));}
 export function leagueAverage(state,id,week){const b=state.bowlers.find(b=>b.id===id);if(!b)fail('Unknown bowler '+id);const games=actualGames(state,id,week);if(games.length>=9)return Math.floor(mean(games));if(!Number.isFinite(b.entering))fail('Entering average required for '+b.name);return Math.floor(b.entering);}
-export function handicap(avg,rules){let h=(240-avg)*.85;if(!rules.negativeHandicap)h=Math.max(0,h);return rules.rounding==='nearest'?Math.round(h):Math.floor(h);}
+// League rule: 85% of the difference between 240 and the bowler's average, never below 0.
+export const OFFICIAL_HANDICAP={handicapMethod:'standard',handicapPercent:85,handicapBase:240,handicapMax:null,handicapGameCap:null};
+// LaneTalk LHCP (lanetalk.com/lhcp): (220 − LHCP average) × 70%, between 0 and 50, and a game
+// plus handicap may not exceed 250. The LHCP average uses the last 12 months of games with the
+// extreme highs and lows removed and recent above-average games counted twice. LaneTalk does not
+// publish how many games are trimmed or what "recent" means; the settings below make those explicit.
+export const LANETALK_HANDICAP={handicapMethod:'lanetalk',handicapPercent:70,handicapBase:220,handicapMax:50,handicapGameCap:250,lanetalkMinGames:20,lanetalkTrim:5,lanetalkRecentGames:9};
+const finite=(v,d)=>Number.isFinite(v)?v:d;
+export const handicapRule=rules=>({method:rules?.handicapMethod==='lanetalk'?'lanetalk':'standard',percent:finite(rules?.handicapPercent,85),base:finite(rules?.handicapBase,240),max:finite(rules?.handicapMax,null),gameCap:finite(rules?.handicapGameCap,null),minGames:finite(rules?.lanetalkMinGames,20),trim:finite(rules?.lanetalkTrim,5),recent:finite(rules?.lanetalkRecentGames,9)});
+export const isOfficialHandicap=rules=>{const r=handicapRule(rules);return r.method==='standard'&&r.percent===85&&r.base===240&&r.max===null&&r.gameCap===null;};
+export function handicap(avg,rules){const r=handicapRule(rules);let h=r.percent===85?(r.base-avg)*.85:(r.base-avg)*r.percent/100;if(!rules.negativeHandicap||r.method==='lanetalk')h=Math.max(0,h);h=rules.rounding==='nearest'?Math.round(h):Math.floor(h);if(r.max!=null)h=Math.min(h,r.max);return h;}
+export const handicapLabel=rules=>{const r=handicapRule(rules);return (r.method==='lanetalk'?'LaneTalk LHCP: ':'')+r.percent+'% of '+r.base+(r.max!=null?', max '+r.max:'')+(r.gameCap!=null?', game + handicap capped at '+r.gameCap:'');};
+// A bowler's handicapped game. With a game cap, handicap can lift a game only up to the cap
+// (a scratch game already above it keeps its scratch score).
+export const hg=(p,g)=>{const s=p.scores[g],t=s+p.handicap;return Number.isFinite(p.cap)?Math.max(s,Math.min(t,p.cap)):t;};
+const DAY=86400000;
+// LHCP average before a week: this season's actual games before that week plus history within
+// 12 months of it, trim the top and bottom trim% (at least one each), then count each of the
+// most recent `recent` games that beat the trimmed average twice. Null below the minimum games.
+export function lanetalkAverage(state,id,week,rules){
+ const r=handicapRule(rules),b=state.bowlers.find(b=>b.id===id);if(!b)return null;
+ const start=Date.parse(state.startDate||'2026-09-14'),weekDate=start+(week-1)*7*DAY;
+ const history=(b.history||[]).filter(h=>{const t=Date.parse(h.date);return Number.isFinite(t)&&t<weekDate&&t>=weekDate-365*DAY;}).sort((a,c)=>String(a.date).localeCompare(String(c.date))).flatMap(h=>h.scores||[]);
+ const games=[...history,...actualGames(state,id,week)];
+ if(games.length<r.minGames)return null;
+ const cut=Math.max(1,Math.floor(games.length*r.trim/100)),sorted=games.slice().sort((a,c)=>a-c),kept=sorted.slice(cut,sorted.length-cut),trimmed=mean(kept);
+ const lo=sorted[cut],hi=sorted[sorted.length-cut-1],bonus=games.slice(-r.recent).filter(g=>g>trimmed&&g>=lo&&g<=hi);
+ return Math.floor(mean([...kept,...bonus]));
+}
+// The average a handicap is figured from: the league average, or the LHCP average when the
+// LaneTalk method is on and the bowler has enough games (otherwise the league average).
+export function handicapAverage(state,id,week,rules=state.rules,fallback){
+ if(handicapRule(rules).method==='lanetalk'){const a=lanetalkAverage(state,id,week,rules);if(a!=null)return a;}
+ return fallback??leagueAverage(state,id,week);
+}
+// Rescores every recorded week under the current handicap rule. Each row keeps the
+// handicap the league actually used (officialHandicap), so the official rule restores it exactly.
+export function applyHandicapRules(state){
+ const official=isOfficialHandicap(state.rules),r=handicapRule(state.rules);
+ for(const res of state.results)for(const m of res.matches)for(const p of m.players){
+  if(p.officialHandicap==null)p.officialHandicap=p.handicap;
+  if(official){p.handicap=p.officialHandicap;delete p.cap;delete p.handicapAverage;continue;}
+  const known=p.types.some(t=>t!=='vacancy')&&state.bowlers.some(b=>b.id===p.bowlerId);
+  const avg=known?handicapAverage(state,p.bowlerId,res.week,state.rules,p.average):p.average;
+  p.handicap=handicap(avg,state.rules);p.handicapAverage=avg;
+  if(r.gameCap!=null)p.cap=r.gameCap;else delete p.cap;
+ }
+ return state;
+}
 export function scoreMatch(m){
  const a=m.players.filter(p=>p.team===m.teamA).sort((a,b)=>a.slot-b.slot);
  const bye=m.teamB===0;
@@ -22,14 +70,14 @@ export function scoreMatch(m){
  for(let g=0;g<3;g++){
   const gp=[0,0];
   for(let i=0;i<5;i++){
-   const x=a[i],y=b[i],xa=x.scores[g]+x.handicap;
+   const x=a[i],y=b[i],xa=hg(x,g);
    if(bye){if(x.types[g]==='actual'&&x.scores[g]>=x.average-10)gp[0]++;continue;}
-   const ya=y.scores[g]+y.handicap,xb=x.types[g]!=='actual',yb=y.types[g]!=='actual';
+   const ya=hg(y,g),xb=x.types[g]!=='actual',yb=y.types[g]!=='actual';
    if(xb&&yb)fail('Two blind/vacancy positions cannot face each other.');
    if(xb){if(ya>xa)gp[1]++;}else if(yb){if(xa>ya)gp[0]++;}else if(xa===ya){gp[0]+=.5;gp[1]+=.5;}else gp[xa>ya?0:1]++;
   }
   const sa=sum(a.map(p=>p.scores[g])),sb=bye?0:sum(b.map(p=>p.scores[g]));
-  const aa=sa+sum(a.map(p=>p.handicap)),bb=bye?0:sb+sum(b.map(p=>p.handicap));
+  const aa=sum(a.map(p=>hg(p,g))),bb=bye?0:sum(b.map(p=>hg(p,g)));
   scratch[0].push(sa);scratch[1].push(sb);adjusted[0].push(aa);adjusted[1].push(bb);
   if(bye){if(sa>=sum(a.map(p=>p.average))-50)gp[0]+=4;}
   else if(aa===bb){gp[0]+=2;gp[1]+=2;}else gp[aa>bb?0:1]+=4;
@@ -154,7 +202,7 @@ export function simulate(state,iterations=1000,seed=202627,onProgress=()=>{},opt
  const profiles=options.profiles||Object.fromEntries(state.bowlers.map(b=>[b.id,profile(state,b)]));
  const rotating=state.rules.lineupModel!=='fixed',pools=options.pools||Object.fromEntries(state.teams.map(t=>[t.number,rotationPool(state,t)])),alwaysRotate=new Set(options.rotating||[]);
  const agg=Object.fromEntries(nums.map(n=>[n,{number:n,points:0,rank:0,halfPoints:[0,0],halves:[0,0],playoffs:0,semis:0,finals:0,champion:0,seeds:Array(8).fill(0)}]));
- const completed=state.results.length,useModel=!options.profiles;
+ const completed=state.results.length,useModel=!options.profiles,capRule=handicapRule(state.rules).method==='lanetalk',gameCap=handicapRule(state.rules).gameCap;
  const weekly=Array.from({length:32},(_,i)=>({week:i+1,teams:Object.fromEntries(nums.map(n=>[n,{number:n,points:0,win:0,tie:0,opponents:{}}]))}));
  for(let run=0;run<iterations;run++){
   // Each run draws every bowler's true average once around the model average.
@@ -166,8 +214,8 @@ export function simulate(state,iterations=1000,seed=202627,onProgress=()=>{},opt
    const shared=normal()*5,players=[];
    for(const team of [a,b].filter(Boolean))lineup(team,used).forEach((id,slot)=>{
     const p=profiles[id],mu=Math.max(0,Math.min(300,weekMean(state,p,id,w)+(offsets[id]||0)+(useModel&&p.form!=null?formShare(w-completed)*(p.form-p.mean):0))),night=normal()*8;
-    const average=leagueAverage(simulated,id,w),h=handicap(average,state.rules);
-    players.push({bowlerId:id,team,slot:slot+1,average,handicap:h,types:['actual','actual','actual'],scores:Array.from({length:3},()=>Math.max(0,Math.min(300,Math.round(mu+shared+night+normal()*Math.sqrt(Math.max(1,p.sd*p.sd-89))))))});
+    const average=leagueAverage(simulated,id,w),h=handicap(capRule?handicapAverage(simulated,id,w,state.rules,average):average,state.rules);
+    players.push({bowlerId:id,team,slot:slot+1,average,handicap:h,...(gameCap!=null?{cap:gameCap}:{}),types:['actual','actual','actual'],scores:Array.from({length:3},()=>Math.max(0,Math.min(300,Math.round(mu+shared+night+normal()*Math.sqrt(Math.max(1,p.sd*p.sd-89))))))});
    });return {teamA:a,teamB:b,players};
   };
   // Roll-off: one game worth nine points. Half ties use team pins next (Rule 9).

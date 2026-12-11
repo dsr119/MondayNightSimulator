@@ -2,7 +2,7 @@
 // Recorded results only. Team numbers use official lineups (blinds included);
 // bowler numbers use actual games only, like the Stats page.
 import {sum,mean,scoreMatch} from './engine.js';
-import {individualPoints,calculateAllPlay,categoryOf,rosteredIds} from './analytics.js';
+import {individualPoints,calculateAllPlay,rosteredIds} from './analytics.js';
 
 const maxOrNull=a=>a.length?Math.max(...a):null;
 const recorded=state=>(state.results||[]).filter(r=>Number.isInteger(r.week)&&r.actual!==false).slice().sort((a,b)=>a.week-b.week);
@@ -85,8 +85,7 @@ export function calculateWindow(state,options={}){
   const teamsBowled=[...new Set(list.map(s=>s.team))],sd=games.length>1?Math.sqrt(sum(games.map(g=>(g-average)**2))/(games.length-1)):null;
   const firstHalf=list.slice(0,Math.floor(list.length/2)).flatMap(s=>s.scores),secondHalf=list.slice(Math.ceil(list.length/2)).flatMap(s=>s.scores);
   const ip=sum(list.map(s=>s.individualPoints)),possible=sum(list.map(s=>s.individualPossible));
-  const category=categoryOf(state,id);
-  return {id,name:b?.name||'Unknown bowler',category:category==='Unassigned'?null:category,substitute:!regulars.has(id),teams:teamsBowled,teamLabel:teamsBowled.map(teamName).join(', '),
+  return {id,name:b?.name||'Unknown bowler',substitute:!regulars.has(id),teams:teamsBowled,teamLabel:teamsBowled.map(teamName).join(', '),
    weeks:list.length,games:games.length,pins:sum(games),average,seasonAverage:all.length?mean(all):null,priorAverage,change:priorAverage==null?null:average-priorAverage,entering,vsEntering:entering==null?null:average-entering,
    highGame:maxOrNull(games),lowGame:games.length?Math.min(...games):null,highSeries:maxOrNull(series),lowSeries:series.length?Math.min(...series):null,sd,
    g200:games.filter(g=>g>=200).length,g250:games.filter(g=>g>=250).length,s550:series.filter(s=>s>=550).length,s600:series.filter(s=>s>=600).length,
