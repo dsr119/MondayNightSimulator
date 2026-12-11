@@ -11,6 +11,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm test
+      - run: npm run validate
       - run: |
           for file in dist/*.js; do node --check "$file"; done
       - uses: actions/upload-artifact@v4
