@@ -12,7 +12,22 @@ export function initialState(){return {schemaVersion:1,league:'Carbondale Commer
 const fail=m=>{throw Error(m);};
 export function actualGames(state,id,before=33){return state.results.filter(r=>r.week<before&&r.actual!==false).sort((a,b)=>a.week-b.week).flatMap(r=>r.matches.flatMap(m=>m.players.filter(p=>p.bowlerId===id).flatMap(p=>p.scores.filter((g,i)=>p.types[i]==='actual'))));}
 export function leagueAverage(state,id,week){const b=state.bowlers.find(b=>b.id===id);if(!b)fail('Unknown bowler '+id);const games=actualGames(state,id,week);if(games.length>=9)return Math.floor(mean(games));if(!Number.isFinite(b.entering))fail('Entering average required for '+b.name);return Math.floor(b.entering);}
-export function handicap(avg,rules){let h=(240-avg)*.85;if(!rules.negativeHandicap)h=Math.max(0,h);return rules.rounding==='nearest'?Math.round(h):Math.floor(h);}
+// League rule: 85% of the difference between 240 and the bowler's average, never below 0.
+export const OFFICIAL_HANDICAP={handicapPercent:85,handicapBase:240,handicapMax:null};
+export const handicapRule=rules=>({percent:Number.isFinite(rules?.handicapPercent)?rules.handicapPercent:85,base:Number.isFinite(rules?.handicapBase)?rules.handicapBase:240,max:Number.isFinite(rules?.handicapMax)?rules.handicapMax:null});
+export const isOfficialHandicap=rules=>{const r=handicapRule(rules);return r.percent===85&&r.base===240&&r.max===null;};
+export function handicap(avg,rules){const r=handicapRule(rules);let h=r.percent===85?(r.base-avg)*.85:(r.base-avg)*r.percent/100;if(!rules.negativeHandicap)h=Math.max(0,h);h=rules.rounding==='nearest'?Math.round(h):Math.floor(h);if(r.max!=null)h=Math.min(h,r.max);return h;}
+export const handicapLabel=rules=>{const r=handicapRule(rules);return r.percent+'% of '+r.base+(r.max!=null?', max '+r.max:'');};
+// Rescores every recorded week under the current handicap rule. Each row keeps the
+// handicap the league actually used (officialHandicap), so the official rule restores it exactly.
+export function applyHandicapRules(state){
+ const official=isOfficialHandicap(state.rules);
+ for(const r of state.results)for(const m of r.matches)for(const p of m.players){
+  if(p.officialHandicap==null)p.officialHandicap=p.handicap;
+  p.handicap=official?p.officialHandicap:handicap(p.average,state.rules);
+ }
+ return state;
+}
 export function scoreMatch(m){
  const a=m.players.filter(p=>p.team===m.teamA).sort((a,b)=>a.slot-b.slot);
  const bye=m.teamB===0;

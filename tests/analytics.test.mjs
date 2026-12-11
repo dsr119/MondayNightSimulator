@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {initialState,scoreMatch,handicap,simulate,profile,sum} from '../dist/engine.js';
-import {calculateStats,calculateAllPlay,analyticsChecks,assignEnteringCategories,replayLineups,individualPoints,seasonOf,historySeasons} from '../dist/analytics.js';
+import {initialState,scoreMatch,handicap,simulate,profile,sum,applyHandicapRules,isOfficialHandicap,standings,validateWorkspace} from '../dist/engine.js';
+import {calculateStats,calculateAllPlay,analyticsChecks,replayLineups,individualPoints,seasonOf,historySeasons} from '../dist/analytics.js';
 import {calculateWindow,windowRange} from '../dist/window-stats.js';
 import {unknownScoreIds,resolveScoreIds,importScores} from '../dist/imports.js';
 import {historyPreview,mergeHistory,findBowler} from '../dist/history-import.js';
@@ -44,11 +44,28 @@ test('Stats count actual games only, credit the sub, and rate bowlers 0–100',(
  assert.ok(st.bowlers.filter(b=>b.games).every(b=>b.teamSeriesLeads!=null));
  assert.equal(sum(st.bowlers.map(b=>b.teamSeriesLeads))>=12,true);
 });
-test('Categories split rostered bowlers into thirds and skip subs',()=>{
- const s=league();assert.equal(assignEnteringCategories(s),true);
- assert.deepEqual(s.categoryAssignment.counts,[14,13,13]);assert.equal(s.categories.sub,undefined);
- assert.equal(s.categories['8-5'],'A');assert.equal(s.categories['1-1'],'C');
- assert.equal(assignEnteringCategories(s),false,'unchanged roster keeps manual edits');
+test('Head-to-head stats: individual and team points add up to the match',()=>{
+ const s=league(),st=calculateStats(s,{minimum:1});
+ for(const r of s.results)for(const m of r.matches)for(const n of [m.teamA,m.teamB]){
+  const ids=m.players.filter(p=>p.team===n).map(p=>p.bowlerId),wk=b=>b.sessions.find(x=>x.week===r.week);
+  const ind=sum(ids.map(id=>wk(st.bowlers.find(b=>b.id===id))?.individualPoints??0)),team=wk(st.bowlers.find(b=>b.id===ids[1])).teamPoints;
+  assert.equal(ind+team,scoreMatch(m).points[n===m.teamA?0:1]);
+ }
+ const b=st.bowlers.find(b=>b.id==='1-1');assert.equal(b.individualPct,b.individualPoints/b.games);assert.equal(b.role,'Regular');
+ assert.equal(st.bowlers.find(b=>b.id==='sub').role,'Substitute');
+ assert.ok(calculateStats(s,{minimum:1,who:'subs'}).qualified.every(b=>b.role==='Substitute'));
+});
+test('Handicap rules rescore every recorded week and restore the official handicaps',()=>{
+ const s=league();for(const r of s.results)for(const m of r.matches)for(const p of m.players)p.handicap+=1; // official sheets differ from the formula
+ const official=JSON.stringify(s.results),before=standings(s).map(t=>t.points);
+ assert.equal(handicap(200,{handicapPercent:100,handicapBase:230}),30);assert.equal(handicap(100,{handicapMax:60}),60);assert.equal(handicap(250,{}),0);
+ s.rules={...s.rules,handicapPercent:100,handicapBase:230};assert.equal(isOfficialHandicap(s.rules),false);
+ applyHandicapRules(s);validateWorkspace(s);
+ for(const r of s.results)for(const m of r.matches)for(const p of m.players)assert.equal(p.handicap,handicap(p.average,s.rules));
+ assert.notDeepEqual(standings(s).map(t=>t.points),before);
+ s.rules={...s.rules,handicapPercent:85,handicapBase:240};applyHandicapRules(s);
+ for(const r of s.results)for(const m of r.matches)for(const p of m.players){assert.equal(p.handicap,p.officialHandicap);delete p.officialHandicap;}
+ assert.equal(JSON.stringify(s.results),official);
 });
 test('History seasons come from dates',()=>{
  assert.equal(seasonOf('2025-10-06'),'2025-2026');assert.equal(seasonOf('2026-03-02'),'2025-2026');assert.equal(seasonOf('2026-09-14'),'2026-2027');

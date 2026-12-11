@@ -93,9 +93,13 @@ dist/custom.html, linked from the sidebar, uses the league saved in the browser.
 
 - Projections: summary cards, every saved run with View, stale-run notice, simulation-noise note, average finish, and a playoff path with each team's most likely seed and odds to reach the semifinal, final and title.
 - Team weekly odds: actual Won/Lost/Tied rows, expandable position-round opponents, an odds-over-time chart of the last 12 runs, and the team's All-Play.
-- Bowler stats (dist/analytics.js, dist/stats-ui.js): Overview, Leaders, Consistency, Milestones and Trends tabs, Best Bowler Rating, A/B/C categories (entering-average thirds of rostered bowlers, editable on each stats card, stored in state.categories so they never invalidate forecasts), team and match high-series counts, scratch series milestones 550/600/650/700, past-season history view, bowler card with weekly chart and score distribution. Male/female leaders are kept.
+- Bowler stats (dist/analytics.js, dist/stats-ui.js): Overview, Head-to-head, Leaders, Consistency, Milestones and Trends tabs, Best Bowler Rating, Regulars/Substitutes filter (Monday has no A/B/C categories), individual head-to-head points and team points per bowler, team and match high-series counts, scratch series milestones 550/600/650/700, past-season history view, bowler card with weekly chart and score distribution. Male/female leaders are kept.
 - Last X weeks (dist/window-stats.js, dist/window-ui.js): any stretch of weeks, Monday 30-point scoring, individual points won per bowler.
 - All-Play: 30-point replay with expected points, schedule luck, standing difference and schedule strength, plus a weekly view.
 - Player ratings: model average, spread, recent form, Week 32 average and the skill-adjustment dialog.
 - Schedule & results page, team renaming, undo latest week, unknown bowler IDs in weekly CSVs (match or add as substitute), per-bowler history files (.xlsx or CSV) with preview, and an import activity log.
 - Debug report: All-Play and stats self-checks, model profiles and the selected run. CI also runs scripts/validate.mjs.
+
+## Handicap rules (what-if)
+
+Setup > Handicap rules sets the percentage, base average and an optional maximum (rounding and negative handicaps stay under Forecast assumptions). Applying a rule rescores every recorded week from each bowler's average that night (`applyHandicapRules` in dist/engine.js); standings, stats, All-Play, the lineup planner, Build a team and future simulated weeks all follow it, and a banner shows on every page. Each score row keeps `officialHandicap`, so the official 85% of 240 rule restores the league's handicaps exactly. Score templates and blank import fields still use the official rule; imported weeks are then rescored.

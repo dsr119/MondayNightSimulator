@@ -10,12 +10,12 @@ export const SERIES_MILESTONES=[550,600,650,700];
 export const RATING_WEIGHTS={average:.45,consistency:.20,highGame:.10,highSeries:.10,lowGame:.10,aboveRate:.05};
 export const STATS_FORMULAS={
  seriesLeaders:'Current season only. Each week, the bowler with the highest actual three-game scratch series among their team’s five positions gets one "team" count, and the highest across both teams in the match (the lane pair) gets one "pair" count. Ties all count. Blind and vacancy games cannot win; a bowler needs three actual games that night. Bye weeks award the team count only.',
- rating:'Qualified-league midrank percentiles (ties share a percentile; one bowler = 50; unavailable series component = 50). Weighted score = 45% average + 20% consistency + 10% high game + 10% high three-game series + 10% low game + 5% share of games strictly above own average. Final rating = 50 + games/(games+18) × (weighted score − 50). Category filters do not change league percentiles. Scratch scores only. Descriptive, not a forecast.',
+ rating:'Qualified-league midrank percentiles (ties share a percentile; one bowler = 50; unavailable series component = 50). Weighted score = 45% average + 20% consistency + 10% high game + 10% high three-game series + 10% low game + 5% share of games strictly above own average. Final rating = 50 + games/(games+18) × (weighted score − 50). The Regulars/Substitutes filter does not change league percentiles. Scratch scores only. Descriptive, not a forecast.',
  consistency:'Sample standard deviation; lower is better. For the rating only, variance is stabilized: ((games−1) × player variance + 12 × pooled variance)/(games−1+12). No standard deviation for fewer than two games.',
  improvement:'Average minus recorded entering average. Missing entering averages stay unavailable.',
  trends:'Last 3/5 weeks use the last 3/5 completed league weeks, not the last appearances. Hot/cold = last-3-week average minus period average. Rolling three-game average spans consecutive actual games. 200+ streaks count consecutive actual games; missed weeks do not break them.',
  series:'Only nights with three actual games count toward series records and series milestones. Partial nights (a blind for one or two games) still count their actual games.',
- categories:'A/B/C are assigned from entering averages: every rostered bowler (team members, not floating subs) is ranked by entering average and split into three groups as equal as possible. Individual bowlers can be changed on their stats card.',
+ headToHead:'Each actual game a bowler faces the opposing bowler in the same lineup position: handicap game against handicap game, 1 point to the higher, half each on a tie. A blind opponent must be beaten (blind plus handicap). Against a bye, the point needs a scratch game of at least the bowler’s average −10. Win % = individual points ÷ actual games. Team points are the 4 per team game and 3 for series that the bowler’s team earned on nights the bowler bowled.',
  allPlay:'Each complete week replays every team’s actual lineup against every other team’s actual lineup, position by position, with the handicaps used that night: 1 point per individual game, 4 per team game, 3 for series (30 per virtual match). Ties split. Blind-versus-blind positions award nobody. Win/loss/tie compares points with 15.',
  luck:'Expected points = that week’s All-Play points divided by the number of virtual opponents. Schedule luck = actual points − expected points. Positive means a favorable schedule. Bye weeks use the points actually earned against the bye targets. Standing difference = actual rank − All-Play rank.',
  scheduleStrength:'Mean season All-Play point percentage of the actual opponents faced, counting each meeting (byes skipped). Higher means a harder schedule.',
@@ -31,10 +31,14 @@ export function historySeasons(state){return [...new Set(state.bowlers.flatMap(b
 // One session per bowler per week, actual games only.
 export function currentSessions(state,id){
  const out=[];
- for(const r of realResults(state))for(const m of r.matches)for(const p of m.players){
-  if(p.bowlerId!==id)continue;
-  const scores=p.scores.filter((g,i)=>p.types[i]==='actual');
-  if(scores.length)out.push({week:r.week,team:p.team,scores,series:sum(scores)});
+ for(const r of realResults(state))for(const m of r.matches){
+  const mine=m.players.filter(p=>p.bowlerId===id);if(!mine.length)continue;
+  const ip=individualPoints(m),s=scoreMatch(m);
+  for(const p of mine){
+   const scores=p.scores.filter((g,i)=>p.types[i]==='actual');if(!scores.length)continue;
+   const side=p.team===m.teamA?0:1,teamPoints=s.points[side]-[...ip].filter(([k])=>Number(k.split('|')[0])===p.team).reduce((a,[,v])=>a+v,0);
+   out.push({week:r.week,team:p.team,scores,series:sum(scores),handicap:p.handicap,individualPoints:ip.get(p.team+'|'+p.slot)||0,teamPoints});
+  }
  }
  return out;
 }
@@ -44,7 +48,6 @@ export function historicalSessions(b,season){
 }
 const variance=s=>s.length>1?sum(s.map(v=>(v-mean(s))**2))/(s.length-1):null;
 const maxOrNull=a=>a.length?Math.max(...a):null;
-export function categoryOf(state,id){const c=state.categories?.[id];return ['A','B','C'].includes(c)?c:'Unassigned';}
 export function summarizeSessions(state,b,sessions,lastWeek){
  const games=sessions.flatMap(s=>s.scores),n=games.length,average=n?mean(games):null,sorted=games.slice().sort((a,b)=>a-b);
  const series=sessions.filter(s=>s.scores.length===3).map(s=>sum(s.scores));
@@ -56,27 +59,15 @@ export function summarizeSessions(state,b,sessions,lastWeek){
  const gains=[...weekly].filter(([w])=>weekly.has(w-1)).map(([w,g])=>mean(g)-mean(weekly.get(w-1)));
  const entering=Number.isFinite(b.entering)?b.entering:null,improvement=average!==null&&entering!==null?average-entering:null;
  const v=variance(games),above=n?games.filter(g=>g>average).length:0;
- return {id:b.id,name:b.name,sex:b.sex||null,category:categoryOf(state,b.id),team:b.team||0,entering,games:n,totalPins:sum(games),average,improvement,improvementPct:improvement!==null&&entering>0?improvement/entering*100:null,
+ const h2h=sessions.filter(s=>s.individualPoints!=null),ip=sum(h2h.map(s=>s.individualPoints)),hg=sum(h2h.map(s=>s.scores.length));
+ return {id:b.id,name:b.name,sex:b.sex||null,role:rosteredIds(state).includes(b.id)?'Regular':'Substitute',team:b.team||0,entering,games:n,
+  individualPoints:h2h.length?ip:null,individualPct:hg?ip/hg:null,individualLost:h2h.length?hg-ip:null,teamPoints:h2h.length?sum(h2h.map(s=>s.teamPoints)):null,teamPointsPerNight:h2h.length?sum(h2h.map(s=>s.teamPoints))/h2h.length:null,averageHandicap:h2h.length?mean(h2h.map(s=>s.handicap)):null,handicapAverage:h2h.length&&n?average+mean(h2h.map(s=>s.handicap)):null,totalPins:sum(games),average,improvement,improvementPct:improvement!==null&&entering>0?improvement/entering*100:null,
   highGame:maxOrNull(games),lowGame:n?Math.min(...games):null,highSeries:maxOrNull(series),lowSeries:series.length?Math.min(...series):null,averageSeries:series.length?mean(series):null,seriesCount:series.length,variance:v,sd:v===null?null:Math.sqrt(v),median:n?(sorted[Math.floor((n-1)/2)]+sorted[Math.floor(n/2)])/2:null,
   last3,last5,last3Games:recent3.length,last5Games:recent5.length,trend:last3===null?null:last3-average,biggestGain:maxOrNull(gains),bestRolling3,longest200,above,aboveRate:n?above/n:0,
   ...Object.fromEntries(GAME_MILESTONES.map(t=>['g'+t,games.filter(g=>g>=t).length])),...Object.fromEntries(SERIES_MILESTONES.map(t=>['s'+t,series.filter(g=>g>=t).length])),sessions};
 }
 
-// A/B/C by entering-average thirds of rostered bowlers. Stored outside bowlers so
-// category edits never invalidate forecasts.
 export function rosteredIds(state){return [...new Set([...state.teams.flatMap(t=>t.players),...state.bowlers.filter(b=>b.team>0).map(b=>b.id)])].filter(id=>{const b=state.bowlers.find(b=>b.id===id);return b&&!b.vacancy;});}
-export function assignEnteringCategories(state){
- const method='monday-entering-thirds-v1',ids=rosteredIds(state),rosterKey=ids.slice().sort().join('|');
- if(state.categoryAssignment?.method===method&&state.categoryAssignment.rosterKey===rosterKey)return false;
- const players=ids.map(id=>state.bowlers.find(b=>b.id===id)).filter(b=>Number.isFinite(b.entering));
- players.sort((a,b)=>b.entering-a.entering||a.name.localeCompare(b.name,'en')||a.id.localeCompare(b.id));
- const categories={...(state.categories||{})};
- players.forEach((b,i)=>{categories[b.id]=['A','B','C'][Math.floor(i*3/players.length)];});
- state.categories=categories;
- state.categoryAssignment={method,rosterKey,counts:['A','B','C'].map(c=>players.filter(b=>categories[b.id]===c).length),skipped:ids.length-players.length};
- return true;
-}
-export function categoryReadiness(state){const ids=rosteredIds(state),missing=ids.filter(id=>categoryOf(state,id)==='Unassigned');return {ready:ids.length>0&&!missing.length,count:ids.length,missing};}
 
 export function percentile(values,value,lower=false){if(values.length<=1)return 50;const less=values.filter(x=>x<value).length,equal=values.filter(x=>x===value).length;const p=100*(less+(equal-1)/2)/(values.length-1);return lower?100-p:p;}
 
@@ -90,7 +81,7 @@ function addSeriesLeaderCounts(state,bowlers){
   award(a,'teamSeriesLeads');if(m.teamB){award(b,'teamSeriesLeads');award([...a,...b],'pairSeriesLeads');}
  }
 }
-export function calculateStats(state,{source='current',minimum,category='all'}={}){
+export function calculateStats(state,{source='current',minimum,who='all'}={}){
  minimum=Number.isFinite(Number(minimum))&&Number(minimum)>0?Math.floor(Number(minimum)):defaultMinimum(state,source);
  const sessions=state.bowlers.map(b=>source==='current'?currentSessions(state,b.id):historicalSessions(b,source));
  const lastWeek=source==='current'?lastRecordedWeek(state):Math.max(0,...sessions.flatMap(s=>s.map(h=>h.week||0)));
@@ -104,9 +95,8 @@ export function calculateStats(state,{source='current',minimum,category='all'}={
   b.components=Object.fromEntries(Object.keys(RATING_WEIGHTS).map(k=>[k,raw(b,k)==null?50:percentile(qualified.map(x=>raw(x,k)).filter(x=>x!=null),raw(b,k),k==='consistency')]));
   b.weightedRating=sum(Object.entries(RATING_WEIGHTS).map(([k,w])=>b.components[k]*w));b.reliability=b.games/(b.games+18);b.rating=50+b.reliability*(b.weightedRating-50);
  }
- const categories=categoryReadiness(state);
- const shown=qualified.filter(b=>category==='all'||b.category===category);
- return {version:STATS_VERSION,source,minimum,category,categories,lastWeek,pooledVariance:pooled,bowlers,qualified:shown,qualifiedLeagueCount:qualified.length,excluded:bowlers.filter(b=>b.games>0&&b.games<minimum).length};
+ const shown=qualified.filter(b=>who==='all'||(who==='regulars'?b.role==='Regular':b.role==='Substitute'));
+ return {version:STATS_VERSION,source,minimum,who,lastWeek,pooledVariance:pooled,bowlers,qualified:shown,qualifiedLeagueCount:qualified.length,excluded:bowlers.filter(b=>b.games>0&&b.games<minimum).length};
 }
 
 // Points each lineup position earned in a recorded match (individual points only).
